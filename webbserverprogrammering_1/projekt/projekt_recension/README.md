@@ -75,6 +75,78 @@ I professionella projekt versionshanterar man databasens **struktur (SQL-kod)** 
 - **Metod 2: Samlad strukturfil (`database.sql`)**
   Håll en uppdaterad `database.sql` i repots rot som innehåller hela den aktuella tabellstrukturen.
 
+> [!TIP]
+> **Automatisera Metod 1 med ett eget migreringsskript.** I stället för att manuellt hålla koll på vilka SQL-filer som körts i phpMyAdmin kan ni låta ett litet PHP-skript göra jobbet. Skriptet sparar vilka filer som redan körts i en tabell `migrations` och kör bara de nya.
+
+**1. Filstruktur**
+
+```text
+projekt/
+├── config.php              # Databasanslutning ($pdo) – ligger i .gitignore
+├── migrate.php             # Körs i terminalen
+└── migrations/             # Numrerade SQL-filer
+    ├── 001_create_users.sql
+    └── 002_create_reviews.sql
+```
+
+**2. Skriptet (`migrate.php`)**
+
+```php
+<?php
+if (PHP_SAPI !== 'cli') {
+    exit('Körs endast i terminalen.');
+}
+
+require __DIR__ . '/config.php'; // Förutsätter att $pdo definieras här
+
+$pdo->exec("
+    CREATE TABLE IF NOT EXISTS migrations (
+        filename VARCHAR(255) PRIMARY KEY,
+        applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+");
+
+$done = $pdo->query("SELECT filename FROM migrations")->fetchAll(PDO::FETCH_COLUMN);
+$files = glob(__DIR__ . '/migrations/*.sql');
+sort($files);
+
+foreach ($files as $file) {
+    $name = basename($file);
+    if (in_array($name, $done, true)) {
+        continue;
+    }
+
+    $pdo->exec(file_get_contents($file));
+    $pdo->prepare("INSERT INTO migrations (filename) VALUES (?)")->execute([$name]);
+    echo "Körde: $name\n";
+}
+```
+
+**3. Dagligt arbetsflöde**
+
+*När du ändrar i databasen:*
+
+1. Skapa nästa fil i mappen, t.ex. `migrations/003_add_rating.sql`, och skriv din SQL (`ALTER TABLE ...`).
+2. Kör migreringen lokalt:
+   ```bash
+   php migrate.php
+   ```
+3. Committa och pusha som vanligt:
+   ```bash
+   git add migrations/003_add_rating.sql
+   git commit -m "Lägg till betygskolumn"
+   git push
+   ```
+
+*När du hämtar kollegans ändringar:*
+
+```bash
+git pull
+php migrate.php
+```
+
+**Enda regeln:** Ändra aldrig i en `.sql`-fil som redan är pushad. Skapa alltid en ny fil med nästa nummer.
+
 **Testdata (`seed.sql`):**
 Skapa gärna en fil `seed.sql` med några testanvändare och testrecensioner så att ni båda enkelt kan nollställa och testa applikationen under samma förutsättningar i phpMyAdmin.
 
